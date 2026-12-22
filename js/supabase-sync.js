@@ -2,6 +2,8 @@ import { supabase } from './supabase-auth.js';
 
 const SNAP_KEY = 'akpf_supabase_snapshot_v1';
 const MIGRATION_KEY = 'akpf_supabase_local_import_v1';
+const LOCAL_DB_KEY = 'akpf_fresh_v1';
+function persistLocalDb(db) { try { localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(db)); } catch (error) { console.warn('Could not persist Supabase cache', error); } }
 let syncTimer = null;
 let syncBusy = false;
 let syncQueued = false;
@@ -280,12 +282,17 @@ function setSyncStatus(text, kind = 'ok') {
 }
 export function getSyncState() { return syncState; }
 
+export async function mergeBackupIntoWorkspace(backupDb, currentDb) {
+  return mergeLocalData(backupDb, currentDb);
+}
+
 export async function initializeWorkspace(localDb, context) {
   setSyncStatus('Loading…', 'wn');
   if (!hasLocalData(localDb)) {
     const remoteDb = await loadWorkspace(context);
     localStorage.setItem(MIGRATION_KEY, '1');
     storeSnapshot(tableMaps(remoteDb));
+    persistLocalDb(remoteDb);
     setSyncStatus('Synced', 'ok');
     return remoteDb;
   }
@@ -294,6 +301,7 @@ export async function initializeWorkspace(localDb, context) {
       await syncWorkspace(localDb, context);
       const refreshed = await loadWorkspace(context);
       storeSnapshot(tableMaps(refreshed));
+      persistLocalDb(refreshed);
       setSyncStatus('Synced', 'ok');
       return refreshed;
     } catch (error) {
@@ -311,10 +319,12 @@ export async function initializeWorkspace(localDb, context) {
     localStorage.setItem(MIGRATION_KEY, '1');
     const refreshed = await loadWorkspace(context);
     storeSnapshot(tableMaps(refreshed));
+    persistLocalDb(refreshed);
     return refreshed;
   }
   localStorage.setItem(MIGRATION_KEY, '1');
   storeSnapshot(tableMaps(remoteDb));
+  persistLocalDb(remoteDb);
   setSyncStatus('Synced', 'ok');
   return remoteDb;
 }
@@ -442,6 +452,7 @@ async function syncWorkspace(db, context, force = false) {
   setSyncStatus('Syncing…', 'wn');
   try {
     const payload = await buildPayload(db, context);
+    persistLocalDb(db);
     const current = tableMaps(db);
     const previous = readSnapshot();
     const changed = (key, rows, idField = 'id') => {
