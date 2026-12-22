@@ -282,29 +282,46 @@ export function getSyncState() { return syncState; }
 
 export async function initializeWorkspace(localDb, context) {
   setSyncStatus('Loading…', 'wn');
-  const remoteDb = await loadWorkspace(context);
-  if (!hasLocalData(localDb) || localStorage.getItem(MIGRATION_KEY) === '1') {
+  if (!hasLocalData(localDb)) {
+    const remoteDb = await loadWorkspace(context);
     localStorage.setItem(MIGRATION_KEY, '1');
-    localStorage.setItem(SNAP_KEY, JSON.stringify(tableMaps(remoteDb)));
+    storeSnapshot(tableMaps(remoteDb));
     setSyncStatus('Synced', 'ok');
     return remoteDb;
   }
+  if (localStorage.getItem(MIGRATION_KEY) === '1' && Object.keys(readSnapshot()).length) {
+    try {
+      await syncWorkspace(localDb, context);
+      const refreshed = await loadWorkspace(context);
+      storeSnapshot(tableMaps(refreshed));
+      setSyncStatus('Synced', 'ok');
+      return refreshed;
+    } catch (error) {
+      console.warn('Keeping local workspace while cloud sync is unavailable', error);
+      setSyncStatus('Offline', 'err');
+      return localDb;
+    }
+  }
+  const remoteDb = await loadWorkspace(context);
   const choice = await askMigrationChoice(localDb, remoteDb);
   if (choice === 'merge') {
     setSyncStatus('Importing…', 'wn');
     const merged = await mergeLocalData(localDb, remoteDb);
     await syncWorkspace(merged, context, true);
     localStorage.setItem(MIGRATION_KEY, '1');
-    return loadWorkspace(context);
+    const refreshed = await loadWorkspace(context);
+    storeSnapshot(tableMaps(refreshed));
+    return refreshed;
   }
   localStorage.setItem(MIGRATION_KEY, '1');
-  localStorage.setItem(SNAP_KEY, JSON.stringify(tableMaps(remoteDb)));
+  storeSnapshot(tableMaps(remoteDb));
   setSyncStatus('Synced', 'ok');
   return remoteDb;
 }
 
 function tableMaps(db) {
-  const out = { members:{}, payments:{}, trainers:{}, ptclients:{}, advances:{}, handovers:{}, closings:{}, settings:{}, activity:{} };
+  const out = { clients:{}, members:{}, payments:{}, trainers:{}, ptclients:{}, advances:{}, handovers:{}, closings:{}, settings:{}, activity:{} };
+  for (const m of (db.members || [])) { if (m.ClientId) out.clients[m.ClientId] = JSON.stringify({ ClientName:m.ClientName, Mobile:m.Mobile || '' }); }
   for (const key of ['members','payments','trainers','ptclients','advances','handovers','activity']) {
     (db[key] || []).forEach(row => { if (row.ID) out[key][row.ID] = JSON.stringify(row); });
   }
@@ -329,6 +346,9 @@ async function buildPayload(db, context) {
     if (rowId) return db.members.find(m => m.ID === rowId || m.MembershipRowId === rowId) || null;
     return findMember(db, name, mid);
   };
+
+  for (const p of db.payments) if (!findMemberFor(p.ClientName, p.MembershipID, p.MembershipRowId)) ensureMember(db, p.ClientName, p.MembershipID);
+  for (const p of db.ptclients) if (!findMemberFor(p.ClientName, p.MembershipID, p.MembershipRowId)) ensureMember(db, p.ClientName, p.MembershipID, p.Mobile);
 
   for (const m of db.members) {
     if (!isUuid(m.ID)) m.ID = await stableUuid('membership:' + (m.ID || '') + ':' + membershipSignature(m));
@@ -428,7 +448,7 @@ async function syncWorkspace(db, context, force = false) {
       const map = new Map(rows.map(row => [String(row[idField]), row]));
       return rows.filter(row => force || previous[key]?.[String(row[idField])] !== current[key]?.[String(row[idField])]);
     };
-    await upsertChanged('clients', changed('members', payload.clients));
+    await upsertChanged('clients', changed('clients', payload.clients));
     await upsertChanged('trainers', changed('trainers', payload.trainers));
     await upsertChanged('memberships', changed('members', payload.memberships));
     await upsertChanged('payments', changed('payments', payload.payments));
