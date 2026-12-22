@@ -21,7 +21,7 @@ function dayPayments(date=today()){return db.payments.filter(p=>p.Date===date)}
 function summary(date=today()){const rows=dayPayments(date),cash=sum(rows,'Cash'),upi=sum(rows,'UPI'),previous=previousClosing(date);return{rows,cash,upi,total:cash+upi,previous,closing:previous+cash}}
 function previousClosing(date){const prior=Object.keys(db.closings).filter(d=>d<date).sort().pop();if(prior)return Number(db.closings[prior].Actual)||0;return 0}
 function fmt(d){return d?String(d).slice(0,10):'—'}
-function recordPayment(data,trainerId){const rec={ID:uid('PAY'),Date:today(),Time:new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}),EnteredBy:'Local',...data};db.payments.push(rec);afterPayment(rec,trainerId);log('Payment recorded');save();renderAll()}
+function recordPayment(data,trainerId){const rec={ID:uid('PAY'),Date:today(),Time:new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}),EnteredBy:window.AKPF_CONTEXT?.profile?.full_name||window.AKPF_CONTEXT?.user?.email||'Workspace user',...data};db.payments.push(rec);afterPayment(rec,trainerId);log('Payment recorded');save();renderAll()}
 function renderAll(){const s=summary();$('#topbar-title').textContent=db.settings.GymName||'AK PACK Fitness';document.title=(db.settings.GymName||'AK PACK Fitness')+' — Daily Collection';$('#topbar-role').textContent=(window.AKPF_CONTEXT?.profile?.role||'staff').toUpperCase()+' · '+(window.AKPF_CONTEXT?.profile?.full_name||window.AKPF_CONTEXT?.user?.email||'');$('#collection-date').textContent=new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'short',year:'numeric'});$('#stat-clients').textContent=s.rows.length;$('#stat-total').textContent=money(s.total);$('#stat-cash').textContent=money(s.cash);$('#stat-upi').textContent=money(s.upi);$('#stat-prev').textContent=money(s.previous);$('#stat-closing').textContent=money(s.closing);
 const close=db.closings[today()];$('#day-status-badge').innerHTML=close?'<span class="badge ok">Day closed</span>':'<span class="badge info">Day open</span>';
 $('#today-payments-list').innerHTML=s.rows.length?s.rows.slice().reverse().map(paymentHTML).join(''):'<div class="empty">No payments recorded today. Add the first collection to get started.</div>';
@@ -72,7 +72,7 @@ function ensureMember(name,mid,mobile,forceNew=false){
   log('Member added automatically');
   return{ id:mid, ClientId:clientId, MembershipRowId:rowId, created:true }};
 function afterPayment(rec,trainerId){
-  autoNote='';
+  autoNote='';rec.TrainerID=trainerId||'';
   const newTerm = !rec.MembershipRowId && ['New Membership','Renewal'].includes(rec.Purpose);
   const r=ensureMember(rec.ClientName,rec.MembershipID,'',newTerm);
   rec.MembershipID=r.id;rec.ClientId=r.ClientId;rec.MembershipRowId=r.MembershipRowId;if(r.created)autoNote=' · added to Members #'+r.id;
