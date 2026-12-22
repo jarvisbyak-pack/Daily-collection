@@ -1,24 +1,9 @@
-# Backend — Google Apps Script + Google Sheets
+# Legacy Google Apps Script backend (inactive)
 
-The app works fully offline on its own. This backend is optional and lets several devices share the same data through a Google Sheet.
+This folder is retained for historical reference and rollback only.
 
-## Setup (5 minutes)
-1. Create a new Google Sheet (e.g. "AK PACK Daily Collection").
-2. **Extensions → Apps Script**. Delete the default code and paste in `Code.gs`.
-   (Optional: Project Settings → *Show appsscript.json* and paste `appsscript.json`.)
-3. Select the function **setup** and press **Run**. Approve the permissions. Open **Execution log** and copy the line `ACCESS KEY: …`.
-4. **Deploy → New deployment → Web app** — *Execute as:* Me, *Who has access:* Anyone. Copy the **Web app URL** (ends in `/exec`).
-5. In the app open **Admin → Cloud sync**, paste the URL and the access key, tap **Connect**.
+**The active Daily Collection cloud database is Supabase.** The current application no longer calls this Apps Script endpoint, and new deployments must not configure or deploy it as the active sync backend.
 
-Existing data on the device is uploaded on first connect; data already in the sheet is downloaded and merged by ID.
+Do not delete this source during the Supabase migration review. It may be used to understand the former spreadsheet workflow, but any future rollback must be an explicit, reviewed change because running two sync systems concurrently can create divergent records.
 
-## How it works
-- Sheets created by `setup()`: Payments, Members, Advances, Handovers, Trainers, PTClients, Closings, Settings, Activity. (If you update an older deployment, deploy a **New version**; missing sheets are created automatically.) A hidden-style `_json` column keeps the exact record.
-- The app sends only what changed since the last sync (`put` / `del` operations) and receives the full current state back. Last write wins.
-- Every request needs the access key. 10 wrong keys lock the API for 10 minutes.
-- If you edit the code, use **Deploy → Manage deployments → Edit → New version** so the same URL serves the new code.
-
-## Security notes
-- The web app URL is public by design; the access key is the password. Do not post either in public places.
-- To rotate the key: change `ACCESS_KEY_OVERRIDE` (or delete the `ACCESS_KEY` script property), run `setup()` again, then reconnect each device.
-- Deleting rows by hand in the sheet is fine; devices will receive the change on their next sync.
+See the root README for the active Supabase project, authentication, table mappings, local-data merge behavior and verification steps.
