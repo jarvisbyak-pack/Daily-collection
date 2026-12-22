@@ -1,7 +1,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/+esm';
 
 const SUPABASE_URL = 'https://famvsphhxnhpkpuwbksq.supabase.co';
-const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_D06KoFAwgWXA9jCEsfDTTg_KNMTq2WH';
+const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_D06KoFAwgWXA9jCEsfDTTg_KNMTq2WH'; // gitleaks:allow -- Supabase publishable key; intentionally public, never a service-role secret.
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: {
