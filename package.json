@@ -1,0 +1,8 @@
+{
+  "name": "ak-pack-fitness-daily-collection",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  }
+}
