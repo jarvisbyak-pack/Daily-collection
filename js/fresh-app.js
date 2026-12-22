@@ -1,18 +1,18 @@
-/* AK PACK FITNESS — fresh local-first application
-   No login, PIN, Apps Script dependency, or hidden account state.
-   Data is stored in this browser on this device. Export backups regularly. */
+/* AK PACK FITNESS — Supabase-backed daily collection with local offline cache. */
+import { signOut } from './supabase-auth.js';
+import { initializeWorkspace, scheduleSupabaseSync, syncNow, initializeSupabaseListeners, getSyncState } from './supabase-sync.js';
 const DB_KEY='akpf_fresh_v1';
 const $=s=>document.querySelector(s);
 const $$=s=>Array.from(document.querySelectorAll(s));
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const money=n=>'₹'+(Number(n)||0).toLocaleString('en-IN',{maximumFractionDigits:2});
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const uid=prefix=>prefix+'_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,7);
+const uid=prefix=>crypto.randomUUID();
 const defaults=()=>({version:1,members:[],payments:[],advances:[],handovers:[],trainers:[],ptclients:[],closings:{},settings:{GymName:'AK PACK Fitness',Currency:'INR'},activity:[]});
 let db=loadDB(), activeTab='collection';
 function loadDB(){try{const v=JSON.parse(localStorage.getItem(DB_KEY));return v&&v.version===1?{...defaults(),...v,settings:{...defaults().settings,...v.settings}}:defaults()}catch{return defaults()}}
-function save(){try{localStorage.setItem(DB_KEY,JSON.stringify(db));$('#sync-text').textContent='Saved';$('#sync-dot').className='dot ok';scheduleSync()}catch(e){$('#sync-text').textContent='Storage full';$('#sync-dot').className='dot err';toast('Could not save. Export a backup and free device storage.')}}
-function log(action){db.activity.unshift({Action:action,User:'Local device',Timestamp:new Date().toISOString()});db.activity=db.activity.slice(0,100);save()}
+function save(){try{localStorage.setItem(DB_KEY,JSON.stringify(db));scheduleSupabaseSync(db,window.AKPF_CONTEXT)}catch(e){$('#sync-text').textContent='Storage full';$('#sync-dot').className='dot err';toast('Could not save. Export a backup and free device storage.')}}
+function log(action){db.activity.unshift({ID:uid('ACT'),Action:action,User:window.AKPF_CONTEXT?.profile?.full_name||window.AKPF_CONTEXT?.user?.email||'Workspace user',Timestamp:new Date().toISOString()});db.activity=db.activity.slice(0,100);save()}
 function toast(s){const t=$('#toast');t.textContent=s;t.classList.add('show');clearTimeout(window.__toastTimer);window.__toastTimer=setTimeout(()=>t.classList.remove('show'),2600)}
 function showModal(html){$('#modal-root').innerHTML='<div class="modal-backdrop" id="modal-backdrop"><div class="modal" role="dialog" aria-modal="true">'+html+'<button class="btn secondary" id="modal-cancel">Cancel</button></div></div>';$('#modal-cancel').onclick=closeModal;$('#modal-backdrop').onclick=e=>{if(e.target.id==='modal-backdrop')closeModal()}}
 function closeModal(){$('#modal-root').innerHTML=''}
@@ -22,10 +22,10 @@ function summary(date=today()){const rows=dayPayments(date),cash=sum(rows,'Cash'
 function previousClosing(date){const prior=Object.keys(db.closings).filter(d=>d<date).sort().pop();if(prior)return Number(db.closings[prior].Actual)||0;return 0}
 function fmt(d){return d?String(d).slice(0,10):'—'}
 function recordPayment(data,trainerId){const rec={ID:uid('PAY'),Date:today(),Time:new Date().toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}),EnteredBy:'Local',...data};db.payments.push(rec);afterPayment(rec,trainerId);log('Payment recorded');save();renderAll()}
-function renderAll(){const s=summary();$('#topbar-title').textContent=db.settings.GymName||'AK PACK Fitness';document.title=(db.settings.GymName||'AK PACK Fitness')+' — Daily Collection';$('#topbar-role').textContent='Local workspace';$('#collection-date').textContent=new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'short',year:'numeric'});$('#stat-clients').textContent=s.rows.length;$('#stat-total').textContent=money(s.total);$('#stat-cash').textContent=money(s.cash);$('#stat-upi').textContent=money(s.upi);$('#stat-prev').textContent=money(s.previous);$('#stat-closing').textContent=money(s.closing);
+function renderAll(){const s=summary();$('#topbar-title').textContent=db.settings.GymName||'AK PACK Fitness';document.title=(db.settings.GymName||'AK PACK Fitness')+' — Daily Collection';$('#topbar-role').textContent=(window.AKPF_CONTEXT?.profile?.role||'staff').toUpperCase()+' · '+(window.AKPF_CONTEXT?.profile?.full_name||window.AKPF_CONTEXT?.user?.email||'');$('#collection-date').textContent=new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'short',year:'numeric'});$('#stat-clients').textContent=s.rows.length;$('#stat-total').textContent=money(s.total);$('#stat-cash').textContent=money(s.cash);$('#stat-upi').textContent=money(s.upi);$('#stat-prev').textContent=money(s.previous);$('#stat-closing').textContent=money(s.closing);
 const close=db.closings[today()];$('#day-status-badge').innerHTML=close?'<span class="badge ok">Day closed</span>':'<span class="badge info">Day open</span>';
 $('#today-payments-list').innerHTML=s.rows.length?s.rows.slice().reverse().map(paymentHTML).join(''):'<div class="empty">No payments recorded today. Add the first collection to get started.</div>';
-renderDetails();renderMembers();renderAdvances();renderPT();renderHandovers();renderAdmin();$('#sync-text').textContent='Saved';$('#sync-dot').className='dot ok'}
+renderDetails();renderMembers();renderAdvances();renderPT();renderHandovers();renderAdmin();const ss=getSyncState();$('#sync-text').textContent=ss.text;$('#sync-dot').className='dot '+ss.kind}
 function paymentHTML(p){return '<div class="row" data-id="'+esc(p.ID)+'"><div><div class="row-main">'+esc(p.ClientName)+'</div><div class="row-sub">'+esc(p.Purpose||'')+' · '+esc(p.Method||'')+' · '+esc(p.Time||'')+'</div></div><div class="row-actions"><div class="row-amt">'+money(Number(p.Cash||0)+Number(p.UPI||0))+'</div><button class="btn ghost tiny edit-payment">Edit</button><button class="btn danger tiny delete-payment">Del</button></div></div>'}
 function navigate(tab){activeTab=tab;$$('nav.bottomnav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));$$('.tab-view').forEach(v=>v.classList.toggle('active',v.id==='tab-'+tab));if(tab==='details')renderDetails();if(tab==='members')renderMembers();if(tab==='advances')renderAdvances();if(tab==='pt')renderPT();if(tab==='admin')renderAdmin()}
 $$('nav.bottomnav button').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.tab)));
@@ -36,11 +36,11 @@ $('#open-close-day').onclick=()=>{const s=summary();if(db.closings[today()]){toa
 function renderDetails(){const date=$('#details-date-filter')?.value||today();if($('#details-date-filter')&&!$('#details-date-filter').value)$('#details-date-filter').value=today();const rows=dayPayments(date),cash=sum(rows,'Cash'),upi=sum(rows,'UPI');$('#details-summary').innerHTML='<div class="stat"><div class="num">'+money(cash+upi)+'</div><div class="label">Total</div></div><div class="stat"><div class="num">'+money(cash)+'</div><div class="label">Cash</div></div><div class="stat"><div class="num">'+money(upi)+'</div><div class="label">UPI</div></div>';$('#details-list').innerHTML=rows.length?rows.slice().reverse().map(paymentHTML).join(''):'<div class="empty">No collection entries for this date.</div>'}
 $('#details-date-filter').addEventListener('change',renderDetails);
 $('#details-list').addEventListener('click',e=>{const row=e.target.closest('[data-id]');if(!row)return;const p=db.payments.find(x=>x.ID===row.dataset.id);if(e.target.closest('.edit-payment'))paymentForm(p);if(e.target.closest('.delete-payment')&&confirm('Delete this collection entry?')){db.payments=db.payments.filter(x=>x.ID!==p.ID);db.ptclients=db.ptclients.filter(x=>x.PaymentID!==p.ID);log('Collection deleted');save();renderAll()}});
-function renderMembers(q=''){const list=$('#members-list');if(!list)return;const rows=db.members.filter(m=>(m.ClientName+' '+m.Mobile+' '+m.MembershipID).toLowerCase().includes(q.toLowerCase()));list.innerHTML=rows.length?rows.map(m=>'<div class="row" data-mid="'+esc(m.MembershipID)+'"><div><div class="row-main">'+esc(m.ClientName)+'</div><div class="row-sub">#'+esc(m.MembershipID)+' · '+esc(m.Mobile||'No phone')+' · Expires '+esc(fmt(m.ExpiryDate))+'</div></div><div class="row-actions"><span class="badge '+(m.ExpiryDate&&m.ExpiryDate<today()?'err':'ok')+'">'+(m.ExpiryDate&&m.ExpiryDate<today()?'Expired':'Active')+'</span><button class="btn ghost tiny edit-member">Edit</button><button class="btn danger tiny delete-member">Del</button></div></div>').join(''):'<div class="empty">No members yet. Add a member to begin building your register.</div>'}
+function renderMembers(q=''){const list=$('#members-list');if(!list)return;const rows=db.members.filter(m=>(m.ClientName+' '+m.Mobile+' '+m.MembershipID).toLowerCase().includes(q.toLowerCase()));list.innerHTML=rows.length?rows.map(m=>'<div class="row" data-mid="'+esc(m.ID)+'"><div><div class="row-main">'+esc(m.ClientName)+'</div><div class="row-sub">#'+esc(m.MembershipID)+' · '+esc(m.Mobile||'No phone')+' · Expires '+esc(fmt(m.ExpiryDate))+'</div></div><div class="row-actions"><span class="badge '+(m.ExpiryDate&&m.ExpiryDate<today()?'err':'ok')+'">'+(m.ExpiryDate&&m.ExpiryDate<today()?'Expired':'Active')+'</span><button class="btn ghost tiny edit-member">Edit</button><button class="btn danger tiny delete-member">Del</button></div></div>').join(''):'<div class="empty">No members yet. Add a member to begin building your register.</div>'}
 $('#member-search').addEventListener('input',e=>renderMembers(e.target.value));
-function memberForm(m){showModal('<h3>'+(m?'Edit member':'Add member')+'</h3><label>Full name</label><input id="mem-name" value="'+esc(m?.ClientName||'')+'"><label>Membership ID (numbers only)</label><input id="mem-id" inputmode="numeric" '+(m?'disabled':'')+' value="'+esc(m?.MembershipID||String(Math.max(0,...db.members.map(x=>Number(x.MembershipID)||0))+1))+'"><label>Mobile</label><input id="mem-mobile" inputmode="tel" value="'+esc(m?.Mobile||'')+'"><label>Expiry date</label><input id="mem-expiry" type="date" value="'+esc(m?.ExpiryDate||'')+'"><button class="btn" id="mem-save">Save member</button>');$('#mem-save').onclick=()=>{const name=$('#mem-name').value.trim(),id=$('#mem-id').value.trim();if(!name||!/^\d+$/.test(id)){toast('Enter a name and numeric membership ID.');return}if(!m&&db.members.some(x=>x.MembershipID===id)){toast('That membership ID already exists.');return}if(m)Object.assign(m,{ClientName:name,Mobile:$('#mem-mobile').value.trim(),ExpiryDate:$('#mem-expiry').value});else db.members.push({MembershipID:id,ClientName:name,Mobile:$('#mem-mobile').value.trim(),ExpiryDate:$('#mem-expiry').value});log(m?'Member updated':'Member added');save();closeModal();renderAll()}}
+function memberForm(m){showModal('<h3>'+(m?'Edit member':'Add member')+'</h3><label>Full name</label><input id="mem-name" value="'+esc(m?.ClientName||'')+'"><label>Membership ID (numbers only)</label><input id="mem-id" inputmode="numeric" '+(m?'disabled':'')+' value="'+esc(m?.MembershipID||String(Math.max(0,...db.members.map(x=>Number(x.MembershipID)||0))+1))+'"><label>Mobile</label><input id="mem-mobile" inputmode="tel" value="'+esc(m?.Mobile||'')+'"><label>Expiry date</label><input id="mem-expiry" type="date" value="'+esc(m?.ExpiryDate||'')+'"><button class="btn" id="mem-save">Save member</button>');$('#mem-save').onclick=()=>{const name=$('#mem-name').value.trim(),id=$('#mem-id').value.trim();if(!name||!/^\d+$/.test(id)){toast('Enter a name and numeric membership ID.');return}if(m)Object.assign(m,{ClientName:name,Mobile:$('#mem-mobile').value.trim(),ExpiryDate:$('#mem-expiry').value});else{const rowId=uid('MEM');db.members.push({ID:rowId,MembershipRowId:rowId,ClientId:uid('CLI'),MembershipID:id,ClientName:name,Mobile:$('#mem-mobile').value.trim(),ExpiryDate:$('#mem-expiry').value})}log(m?'Member updated':'Member added');save();closeModal();renderAll()}}
 $('#open-add-member').onclick=()=>memberForm();
-$('#members-list').addEventListener('click',e=>{const row=e.target.closest('[data-mid]');if(!row)return;const m=db.members.find(x=>x.MembershipID===row.dataset.mid);if(e.target.closest('.edit-member'))memberForm(m);if(e.target.closest('.delete-member')&&confirm('Delete this member? Payment history will remain.')){db.members=db.members.filter(x=>x!==m);log('Member deleted');save();renderAll()}});
+$('#members-list').addEventListener('click',e=>{const row=e.target.closest('[data-mid]');if(!row)return;const m=db.members.find(x=>x.ID===row.dataset.mid);if(e.target.closest('.edit-member'))memberForm(m);if(e.target.closest('.delete-member')&&confirm('Delete this member? Payment history will remain.')){db.members=db.members.filter(x=>x!==m);log('Member deleted');save();renderAll()}});
 function cycle(){const d=new Date((today()));const day=d.getDate();const start=new Date(d.getFullYear(),d.getMonth()-(day<12?1:0),12);const end=new Date(start.getFullYear(),start.getMonth()+1,11);return{start:start.toLocaleDateString('en-CA'),end:end.toLocaleDateString('en-CA')}}
 let cycleOffset=0;
 function cycleForOffset(){const t=new Date(today()),d=t.getDate();const base=new Date(t.getFullYear(),t.getMonth()-(d<12?1:0)+cycleOffset,12);return{start:base.toLocaleDateString('en-CA'),end:new Date(base.getFullYear(),base.getMonth()+1,11).toLocaleDateString('en-CA')}}
@@ -58,24 +58,27 @@ $('#import-data').onclick=()=>$('#import-file').click();
 $('#import-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const parsed=JSON.parse(await f.text());if(parsed.version!==1||!Array.isArray(parsed.members)||!Array.isArray(parsed.payments))throw Error('Invalid AK PACK backup');if(!confirm('Replace the data currently stored on this device with this backup?'))return;db={...defaults(),...parsed};save();renderAll();toast('Backup restored')}catch(err){toast('Import failed: '+err.message)}finally{e.target.value=''}};
 $('#reset-data').onclick=()=>{if(!confirm('This permanently clears all data stored in this browser. Export a backup first. Continue?'))return;db=defaults();try{localStorage.removeItem(SK)}catch(e){}save();renderAll();toast('Local workspace reset')};
 $('#activity-list').addEventListener('click',()=>{});
-function init(){const root=$('#app-screen');root.classList.remove('hidden');$('#nav-admin')?.classList.remove('hidden');($('#admin-script-url')||{}).textContent='Local-first storage · no external backend connected';$('#topbar-role').textContent='Local workspace';$('#login-screen')?.remove();$('#open-add-payment').textContent='+ Record collection';renderAll();navigate('collection');cloudInit()}
+function init(){const root=$('#app-screen');root.classList.remove('hidden');$('#nav-admin')?.classList.remove('hidden');$('#topbar-role').textContent=(window.AKPF_CONTEXT?.profile?.role||'staff').toUpperCase()+' · '+(window.AKPF_CONTEXT?.profile?.full_name||window.AKPF_CONTEXT?.user?.email||'');$('#open-add-payment').textContent='+ Record collection';$('#logout-button')?.addEventListener('click',async()=>{const r=await signOut();if(r.error)toast(r.error.message);else location.reload()});renderAll();navigate('collection');initializeSupabaseListeners(db,window.AKPF_CONTEXT)}
 /* ---------- Members auto-add + Personal Training ---------- */
 let autoNote='',ptOffset=0;
-function ensureMember(name,mid,mobile){
+function ensureMember(name,mid,mobile,forceNew=false){
   mid=String(mid||'').trim();name=String(name||'').trim();
-  const found=mid?db.members.find(x=>x.MembershipID===mid):db.members.find(x=>String(x.ClientName).trim().toLowerCase()===name.toLowerCase());
-  if(found)return{id:found.MembershipID,created:false};
+  const found=!forceNew?(mid?db.members.find(x=>String(x.MembershipID)===mid&&String(x.ClientName).trim().toLowerCase()===name.toLowerCase()):db.members.find(x=>String(x.ClientName).trim().toLowerCase()===name.toLowerCase())):null;
+  if(found)return{ id:found.MembershipID, ClientId:found.ClientId, MembershipRowId:found.ID, created:false };
   if(!mid)mid=String(Math.max(0,...db.members.map(x=>Number(x.MembershipID)||0))+1);
-  db.members.push({MembershipID:mid,ClientName:name,Mobile:mobile||'',ExpiryDate:''});
+  const existingClient=db.members.find(x=>String(x.ClientName).trim().toLowerCase()===name.toLowerCase()&&(!mobile||String(x.Mobile||'')===String(mobile)));
+  const rowId=uid('MEM'),clientId=existingClient?.ClientId||uid('CLI');
+  db.members.push({ID:rowId,MembershipRowId:rowId,ClientId:clientId,MembershipID:mid,ClientName:name,Mobile:mobile||'',ExpiryDate:''});
   log('Member added automatically');
-  return{id:mid,created:true}}
+  return{ id:mid, ClientId:clientId, MembershipRowId:rowId, created:true }};
 function afterPayment(rec,trainerId){
   autoNote='';
-  const r=ensureMember(rec.ClientName,rec.MembershipID,'');
-  rec.MembershipID=r.id;if(r.created)autoNote=' · added to Members #'+r.id;
+  const newTerm = !rec.MembershipRowId && ['New Membership','Renewal'].includes(rec.Purpose);
+  const r=ensureMember(rec.ClientName,rec.MembershipID,'',newTerm);
+  rec.MembershipID=r.id;rec.ClientId=r.ClientId;rec.MembershipRowId=r.MembershipRowId;if(r.created)autoNote=' · added to Members #'+r.id;
   const i=db.ptclients.findIndex(x=>x.PaymentID===rec.ID);
   if(rec.Purpose==='Personal Training'&&trainerId){
-    const base={TrainerID:trainerId,ClientName:rec.ClientName,MembershipID:rec.MembershipID,Fee:(Number(rec.Cash)||0)+(Number(rec.UPI)||0),StartDate:rec.Date,Note:rec.Note||'',PaymentID:rec.ID};
+    const base={TrainerID:trainerId,ClientName:rec.ClientName,MembershipID:rec.MembershipID,ClientId:rec.ClientId,MembershipRowId:rec.MembershipRowId,Fee:(Number(rec.Cash)||0)+(Number(rec.UPI)||0),StartDate:rec.Date,Note:rec.Note||'',PaymentID:rec.ID};
     if(i>=0)Object.assign(db.ptclients[i],base);else{db.ptclients.push({ID:uid('PT'),Mobile:'',...base});autoNote+=' · added to PT'}
   }else if(i>=0)db.ptclients.splice(i,1)}
 function trainerOptions(sel){return db.trainers.length?db.trainers.map(t=>'<option value="'+esc(t.ID)+'"'+(t.ID===sel?' selected':'')+'>'+esc(t.Name)+'</option>').join(''):'<option value="">No trainers yet</option>'}
@@ -113,7 +116,7 @@ function ptClientForm(c){
     if(!tid||!name||!date||fee<0){toast('Enter trainer, client name and start date');return}
     if(mid&&!/^\d+$/.test(mid)){toast('Membership ID must contain digits only.');return}
     const m=ensureMember(name,mid,$('#pc-mobile').value.trim());
-    const data={TrainerID:tid,ClientName:name,MembershipID:m.id,Mobile:$('#pc-mobile').value.trim(),Fee:fee,StartDate:date,Note:$('#pc-note').value.trim()};
+    const data={TrainerID:tid,ClientName:name,MembershipID:m.id,ClientId:m.ClientId,MembershipRowId:m.MembershipRowId,Mobile:$('#pc-mobile').value.trim(),Fee:fee,StartDate:date,Note:$('#pc-note').value.trim()};
     if(c)Object.assign(c,data);else db.ptclients.push({ID:uid('PT'),PaymentID:'',...data});
     log(c?'PT client updated':'PT client added');save();closeModal();renderAll();toast(m.created?'Saved · added to Members #'+m.id:'PT client saved')}}
 $('#open-add-trainer').onclick=()=>trainerForm();
@@ -129,73 +132,5 @@ $('#pt-list').addEventListener('click',e=>{
   if(e.target.closest('.del-trainer')){if(db.ptclients.some(x=>x.TrainerID===t.ID)){toast('Remove this trainer’s PT clients first');return}
     if(confirm('Delete trainer '+t.Name+'?')){db.trainers=db.trainers.filter(x=>x!==t);log('Trainer deleted');save();renderAll()}}});
 
-/* ---------- Optional cloud sync (Google Apps Script + Google Sheets) ----------
-   Local data always works offline. When connected, changes are diffed against the last
-   synced snapshot and pushed to the Apps Script backend; the server state is pulled back. */
-var CK='akpf_cloud_v1',SK='akpf_cloud_snap_v1',cloud=loadCloud(),syncTimer=null,syncBusy=false,syncAgain=false;
-function loadCloud(){try{return JSON.parse(localStorage.getItem(CK))||{}}catch(e){return{}}}
-function storeCloud(){try{localStorage.setItem(CK,JSON.stringify(cloud))}catch(e){}}
-function cloudOn(){return!!(cloud.url&&cloud.key)}
-function loadSnap(){try{return JSON.parse(localStorage.getItem(SK))||{}}catch(e){return{}}}
-function storeSnap(m){try{localStorage.setItem(SK,JSON.stringify(m))}catch(e){}}
-function setSync(text,kind){var t=$('#sync-text'),d=$('#sync-dot');if(t)t.textContent=text;if(d)d.className='dot '+kind}
-function tableMaps(d){
-  var m={payments:{},members:{},advances:{},handovers:{},trainers:{},ptclients:{},closings:{},settings:{},activity:{}};
-  (d.payments||[]).forEach(function(r){m.payments[r.ID]=JSON.stringify(r)});
-  (d.members||[]).forEach(function(r){if(r.MembershipID)m.members[r.MembershipID]=JSON.stringify(r)});
-  (d.advances||[]).forEach(function(r){m.advances[r.ID]=JSON.stringify(r)});
-  (d.handovers||[]).forEach(function(r){m.handovers[r.ID]=JSON.stringify(r)});(d.trainers||[]).forEach(function(r){m.trainers[r.ID]=JSON.stringify(r)});(d.ptclients||[]).forEach(function(r){m.ptclients[r.ID]=JSON.stringify(r)});
-  Object.keys(d.closings||{}).forEach(function(k){m.closings[k]=JSON.stringify(Object.assign({Date:k},d.closings[k]))});
-  Object.keys(d.settings||{}).forEach(function(k){m.settings[k]=JSON.stringify({Key:k,Value:String(d.settings[k])})});
-  (d.activity||[]).forEach(function(a){m.activity[a.Timestamp+'|'+a.Action]=JSON.stringify(a)});
-  return m}
-function diffOps(cur,snap){var ops=[];Object.keys(cur).forEach(function(t){var c=cur[t],o=snap[t]||{};Object.keys(c).forEach(function(id){if(o[id]!==c[id])ops.push({op:'put',t:t,id:id,rec:JSON.parse(c[id])})});if(t!=='activity')Object.keys(o).forEach(function(id){if(!(id in c))ops.push({op:'del',t:t,id:id})})});return ops}
-async function cloudPost(body){var ac=new AbortController(),to=setTimeout(function(){ac.abort()},25000);try{var r=await fetch(cloud.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({key:cloud.key},body)),signal:ac.signal});if(!r.ok)throw Error('HTTP '+r.status);return await r.json()}finally{clearTimeout(to)}}
-function scheduleSync(){if(!cloudOn())return;setSync('Pending','wn');clearTimeout(syncTimer);syncTimer=setTimeout(function(){cloudSync()},1500)}
-function applyRemote(d){db.payments=d.payments||[];db.members=d.members||[];db.advances=d.advances||[];db.handovers=d.handovers||[];if(d.trainers)db.trainers=d.trainers;if(d.ptclients)db.ptclients=d.ptclients;db.closings=d.closings||{};db.settings=Object.assign({},defaults().settings,d.settings||{});db.activity=d.activity||[];try{localStorage.setItem(DB_KEY,JSON.stringify(db))}catch(e){}storeSnap(tableMaps(db));renderAll()}
-async function cloudSync(manual){
-  if(!cloudOn())return;
-  if(syncBusy){syncAgain=true;return}
-  if(!navigator.onLine){setSync('Offline','err');if(manual)toast('Offline — changes are kept on this device');return}
-  syncBusy=true;setSync('Syncing…','wn');
-  try{
-    var cur=tableMaps(db),ops=diffOps(cur,loadSnap());
-    var dels=ops.filter(function(o){return o.op==='del'}).length;
-    if(dels>25&&!confirm('This will delete '+dels+' records from Google Sheets. Continue?')){setSync('Paused','err');return}
-    var res=await cloudPost({action:'sync',ops:ops});
-    if(!res||!res.ok)throw Error((res&&res.error)||'Bad response');
-    if(JSON.stringify(tableMaps(db))!==JSON.stringify(cur)){storeSnap(cur);syncAgain=true}
-    else applyRemote(res.data);
-    cloud.last=Date.now();storeCloud();setSync('Synced','ok');cloudStatus();
-  }catch(e){setSync('Sync failed','err');if(manual)toast('Sync failed: '+(e.name==='AbortError'?'timed out':e.message))}
-  finally{syncBusy=false;if(syncAgain){syncAgain=false;scheduleSync()}}
-}
-function cloudStatus(){
-  var el=$('#cloud-status'),p=$('#sync-pill'),r=$('#topbar-role');
-  if(p)p.title=cloudOn()?'Tap to sync with Google Sheets':'Changes are saved in this browser only';
-  if(r)r.textContent=cloudOn()?'Google Sheets sync':'Local workspace';
-  if(el)el.textContent=cloudOn()?('Connected to Google Sheets'+(cloud.last?' · last sync '+new Date(cloud.last).toLocaleTimeString('en-IN',{hour:'2-digit',minute:'2-digit'}):'')):'Not connected. Data stays on this device.'}
-async function cloudConnect(){
-  var url=$('#cloud-url').value.trim(),key=$('#cloud-key').value.trim();
-  if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)){toast('Enter the full Apps Script web app URL');return}
-  if(key.length<12){toast('Enter the access key from setup()');return}
-  var old={url:cloud.url,key:cloud.key};cloud.url=url;cloud.key=key;setSync('Connecting…','wn');
-  try{var r=await cloudPost({action:'ping'});if(!r||!r.ok)throw Error((r&&r.error)||'Rejected');storeCloud();cloudStatus();toast('Connected to Google Sheets');cloudSync(true)}
-  catch(e){cloud.url=old.url;cloud.key=old.key;setSync(cloudOn()?'Synced':'Saved','ok');toast('Could not connect: '+e.message)}
-}
-function cloudDisconnect(){
-  if(!cloudOn()){toast('Not connected');return}
-  if(!confirm('Disconnect from Google Sheets? Data stays on this device and in the sheet.'))return;
-  cloud={};storeCloud();try{localStorage.removeItem(SK)}catch(e){}$('#cloud-key').value='';$('#cloud-url').value='';setSync('Saved','ok');cloudStatus();toast('Disconnected')}
-function cloudInit(){
-  var u=$('#cloud-url'),k=$('#cloud-key');if(u)u.value=cloud.url||'';if(k)k.value=cloud.key||'';
-  $('#sync-pill').onclick=function(){cloudOn()?cloudSync(true):toast('Local only. Add your Apps Script URL in Admin → Cloud sync.')};
-  $('#cloud-save').onclick=cloudConnect;$('#cloud-off').onclick=cloudDisconnect;
-  $('#cloud-sync').onclick=function(){cloudOn()?cloudSync(true):toast('Connect first')};
-  window.addEventListener('online',function(){cloudSync()});
-  window.addEventListener('offline',function(){if(cloudOn())setSync('Offline','err')});
-  document.addEventListener('visibilitychange',function(){if(!document.hidden)cloudSync()});
-  setInterval(function(){if(!document.hidden)cloudSync()},60000);
-  cloudStatus();if(cloudOn())cloudSync();
-}
+db=await initializeWorkspace(db,window.AKPF_CONTEXT);
 init();
