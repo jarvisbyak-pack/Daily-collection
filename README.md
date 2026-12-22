@@ -1,37 +1,70 @@
-# AK Pack Fitness — Daily Collection (Modular Frontend)
+# AK Pack Fitness — Daily Collection
 
-This is a framework-free, multi-file version of the Daily Collection frontend. The UI is split into independent HTML view files, the styles live in `styles.css`, and application logic lives in `js/fresh-app.js`.
+A framework-free, modular daily collection application backed by Supabase PostgreSQL and Supabase Auth. The browser keeps a local offline cache; authenticated changes synchronize to the shared gym workspace.
 
-## Structure
+## Application structure
 
 - `index.html` — document shell and global overlays
-- `styles.css` — all shared styling
-- `views/app-shell.html` — app header and bottom navigation
-- `views/tab-collection.html` — daily collection UI
-- `views/tab-details.html` — collection details UI
-- `views/tab-advances.html` — trainer advances UI
-- `views/tab-members.html` — members UI
-- `views/tab-admin.html` — admin and settings UI
-- `backend/Code.gs` — optional Google Apps Script API (Sheets storage)
-- `js/bootstrap.js` — loads view files, then starts the app
-- `js/fresh-app.js` — local app state, event handlers, and rendering logic
+- `styles.css` — shared styling, authentication and migration screens
+- `views/` — modular application tabs
+- `js/bootstrap.js` — Supabase authentication gate and view loader
+- `js/supabase-auth.js` — Supabase client, sign-in and profile lookup
+- `js/supabase-sync.js` — relational data loading, merge, offline cache and synchronization
+- `js/fresh-app.js` — existing collection workflows, rendering and local cache
+- `supabase/migrations/` — database changes made for this integration
+- `backend/Code.gs` — legacy Google Apps Script source retained for rollback only
 
-## Personal Training
+## Supabase configuration
 
-The **PT** tab holds trainers and their PT clients. A cycle runs from the 15th to the 14th of the next month, with a cycle switcher and a trainer filter. Choosing *Personal Training* as the purpose in Record collection asks for a trainer and adds the client to that trainer automatically. Every collected client is also added to Members.
+The application uses the existing AK Pack Fitness Supabase project:
 
-## Cloud sync (optional)
+- Project reference: `famvsphhxnhpkpuwbksq`
+- Gym ID: `28d5ad98-3bad-48fd-833c-239a8e215a64`
+- Browser client: Supabase JS `2.121.0`
+- Authentication: Supabase Auth email/password
+- Database: Supabase PostgreSQL with Row Level Security
 
-See `backend/README.md`. Paste `backend/Code.gs` into a Google Sheet's Apps Script, deploy it as a web app, then enter the URL and access key in **Admin → Cloud sync**. Without it the app stays local-only.
+`js/supabase-auth.js` contains the project URL and **publishable** key. A publishable key is intended for browser use; never place a service-role key, database password, or other secret in this repository.
 
-## Configuration
+The owner invitation was sent to `gainethics@gmail.com`. The owner must accept the invitation and complete password setup before signing in.
 
-The Google Apps Script Web App URL is entered by the user in Admin → Cloud sync (never hard-coded in the public frontend). Do not put credentials or private secrets in this public frontend. The URL is a deployment endpoint, not a secret; access control must be enforced by the Apps Script backend.
+## Data synchronization and migration
+
+The application maps its existing screens to the normalized Supabase tables:
+
+- Members → `clients` and `memberships`
+- Collections → `payments`
+- Trainers → `trainers`
+- PT clients → `pt_clients`
+- Trainer advances → `trainer_advances`
+- Cash handovers → `cash_handovers`
+- Day closing → `daily_closings`
+- Settings → `gym_settings`
+- Activity → `activity_logs`
+
+On first sign-in, if this browser already has local records, the app presents an explicit merge choice. Matching membership rows are paired one-to-one; repeated source membership IDs are not treated as duplicates. The user can also download a local JSON backup before choosing the cloud workspace.
+
+Subsequent changes are synchronized incrementally. The local cache is retained for offline continuity. Deleted records are archived with `deleted_at` or inactive status rather than physically removed from the database. Backup restore merges records into the current cloud workspace instead of replacing it.
+
+## Legacy Google Apps Script
+
+The Google Apps Script source remains in `backend/Code.gs` for rollback/reference only. It is no longer the active cloud-sync path. Do not deploy it or configure a second cloud sync endpoint while Supabase is active.
 
 ## Running and deployment
 
-Because the UI files are loaded with `fetch()`, open the app through a local web server or static hosting such as GitHub Pages. Do not open `index.html` directly as a `file://` URL. Upload the complete folder structure, not just `index.html`, to keep the UI views and scripts available.
+This is a static site with native ES modules. No bundler is required. It must be served over HTTPS or a local web server; do not open `index.html` as a `file://` URL.
 
-## Notes
+The Supabase client library is loaded from the pinned jsDelivr ES module URL. The deployed origin must be present in Supabase Auth's allowed redirect URL list so invitation links can return to the application.
 
-This is a structural refactor: UI sections have been moved into separate files while preserving their IDs and the existing application logic. All tabs (payments, members, advances, cash handovers, close day) were tested in a headless browser.
+## Verification
+
+Run JavaScript syntax checks:
+
+```sh
+node --check js/bootstrap.js
+node --check js/fresh-app.js
+node --check js/supabase-auth.js
+node --check js/supabase-sync.js
+```
+
+Do not merge this feature branch into `main` until the owner invitation is accepted and authenticated browser testing passes. Spacefast automatically deploys production from `main`.
